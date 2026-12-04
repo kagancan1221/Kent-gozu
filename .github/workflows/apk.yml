@@ -1,0 +1,44 @@
+name: APK Olustur
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Proje hazirla
+        run: |
+          mkdir -p www
+          cp index.html www/index.html
+          grep -o 'data:image/png;base64,[A-Za-z0-9+/=]*' index.html | head -1 | sed 's/^data:image\/png;base64,//' | base64 -d > icon.png
+          sed -i "s#__ANTHROPIC_KEY__#${{ secrets.ANTHROPIC_API_KEY }}#" www/index.html
+          sed -i "s#__DB_URL__#${{ secrets.FIREBASE_DB_URL }}#" www/index.html
+          echo '{"name":"kent-gozu","version":"1.0.0","private":true,"dependencies":{"@capacitor/android":"^6.1.0","@capacitor/camera":"^6.1.0","@capacitor/cli":"^6.1.0","@capacitor/core":"^6.1.0"}}' > package.json
+          echo '{"appId":"com.kentgozu.app","appName":"Kent Gözü","webDir":"www"}' > capacitor.config.json
+      - run: npm install
+      - run: npx cap add android
+      - name: ImageMagick
+        run: sudo apt-get update && sudo apt-get install -y imagemagick
+      - name: Izin ve ikon
+        run: |
+          sed -i '/<\/manifest>/i\    <uses-permission android:name="android.permission.CAMERA" />' android/app/src/main/AndroidManifest.xml
+          sed -i '/<\/manifest>/i\    <uses-feature android:name="android.hardware.camera" android:required="false" />' android/app/src/main/AndroidManifest.xml
+          R=android/app/src/main/res
+          rm -rf $R/mipmap-anydpi-v26
+          for p in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do d=${p%%:*}; z=${p##*:}; for n in ic_launcher ic_launcher_round; do convert icon.png -resize ${z}x${z} $R/mipmap-$d/$n.png; done; done
+      - run: npx cap sync android
+      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kent-gozu-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Indirme baglantisi olustur
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "v${{ github.run_number }}" android/app/build/outputs/apk/debug/app-debug.apk --title "Kent Gozu v${{ github.run_number }}" --notes "Kent Gozu APK"
